@@ -3,11 +3,15 @@
 
 import {
   ConversationResponse,
+  ConversationEntry,
   ImageModeBlock,
   SourcesModeBlock,
   VideoModeBlock,
 } from "./types/conversation";
 
+/**
+ * Render a full conversation to Markdown
+ */
 export function renderConversation(conversation: ConversationResponse): string {
   const { entries } = conversation;
 
@@ -23,50 +27,83 @@ Last updated: ${entries[entries.length - 1].updated_datetime}
   ];
 
   entries.forEach((entry, entryIndex) => {
-    if (entryIndex > 0) {
-      items.push("* * *");
-    }
-
-    const queryLines = entry.query_str.split("\n");
-
-    // Important for proper folding in markdown editors
-    items.push(`# ${queryLines[0]}`);
-
-    // Convenient to read in a callout (Obsidian style)
-    items.push(`>[!important] ${entry.query_str.split("\n").join("\n> ")}`);
-
-    const answerBlock = entry.blocks.find(
-      (block) => block.intended_usage === "ask_text"
-    )?.markdown_block;
-
-    const sourcesBlock = entry.blocks.find(
-      (block) => block.intended_usage === "sources_answer_mode"
-    )?.sources_mode_block;
-
-    const imagesBlock = entry.blocks.find(
-      (block) => block.intended_usage === "image_answer_mode"
-    )?.image_mode_block;
-
-    const videoBlock = entry.blocks.find(
-      (block) => block.intended_usage === "video_answer_mode"
-    )?.video_mode_block;
-
-    if (imagesBlock) {
-      items.push(renderImages(imagesBlock));
-    }
-
-    if (videoBlock) {
-      items.push(renderVideo(videoBlock));
-    }
-
-    if (answerBlock) {
-      items.push(cleanupAnswer(answerBlock.answer, entryIndex));
-    }
-
-    if (sourcesBlock) {
-      items.push(renderSources(sourcesBlock, entryIndex));
-    }
+    items.push(renderEntry(entry, entryIndex, entryIndex > 0));
   });
+
+  return items.join("\n\n");
+}
+
+/**
+ * Render only new entries (for appending to existing Markdown)
+ * @param entries The new entries to render
+ * @param startIndex The starting entry index (for correct reference numbering)
+ */
+export function renderNewEntries(entries: ConversationEntry[], startIndex: number): string {
+  if (!entries || entries.length === 0) {
+    return "";
+  }
+
+  const items: string[] = [
+    "\n\n<!-- New entries appended -->"
+  ];
+
+  entries.forEach((entry, i) => {
+    const entryIndex = startIndex + i;
+    items.push(renderEntry(entry, entryIndex, true));
+  });
+
+  return items.join("\n\n");
+}
+
+/**
+ * Render a single conversation entry
+ */
+function renderEntry(entry: ConversationEntry, entryIndex: number, includeSeparator: boolean): string {
+  const items: string[] = [];
+
+  if (includeSeparator) {
+    items.push("* * *");
+  }
+
+  const queryLines = entry.query_str.split("\n");
+
+  // Important for proper folding in markdown editors
+  items.push(`# ${queryLines[0]}`);
+
+  // Convenient to read in a callout (Obsidian style)
+  items.push(`>[!important] ${entry.query_str.split("\n").join("\n> ")}`);
+
+  const answerBlock = entry.blocks.find(
+    (block) => block.intended_usage === "ask_text"
+  )?.markdown_block;
+
+  const sourcesBlock = entry.blocks.find(
+    (block) => block.intended_usage === "sources_answer_mode"
+  )?.sources_mode_block;
+
+  const imagesBlock = entry.blocks.find(
+    (block) => block.intended_usage === "image_answer_mode"
+  )?.image_mode_block;
+
+  const videoBlock = entry.blocks.find(
+    (block) => block.intended_usage === "video_answer_mode"
+  )?.video_mode_block;
+
+  if (imagesBlock) {
+    items.push(renderImages(imagesBlock));
+  }
+
+  if (videoBlock) {
+    items.push(renderVideo(videoBlock));
+  }
+
+  if (answerBlock) {
+    items.push(cleanupAnswer(answerBlock.answer, entryIndex));
+  }
+
+  if (sourcesBlock) {
+    items.push(renderSources(sourcesBlock, entryIndex));
+  }
 
   return items.join("\n\n");
 }

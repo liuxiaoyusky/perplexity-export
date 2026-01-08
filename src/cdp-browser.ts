@@ -99,10 +99,22 @@ export class CDPBrowserManager {
     // CDP 模式下，默认上下文可能已有页面（如 about:blank）
     const pages = this.browserContext.pages();
     let page;
-    if (pages.length > 0) {
-      console.log(`[CDPBrowserManager] 使用现有页面 (共 ${pages.length} 个页面)`);
-      page = pages[0];
-    } else {
+    
+    // 尝试找到一个有效的页面
+    for (const p of pages) {
+      try {
+        // 检查页面是否有效（尝试获取 URL）
+        await p.url();
+        page = p;
+        console.log(`[CDPBrowserManager] 使用现有页面 (共 ${pages.length} 个页面)`);
+        break;
+      } catch {
+        // 页面无效，跳过
+        console.log(`[CDPBrowserManager] 跳过无效页面`);
+      }
+    }
+    
+    if (!page) {
       console.log("[CDPBrowserManager] 创建新页面");
       page = await this.browserContext.newPage();
     }

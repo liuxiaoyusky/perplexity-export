@@ -24,31 +24,8 @@ async function saveSession(context: BrowserContext, sessionPath: string): Promis
 }
 
 /**
- * Check if already logged in by looking for the main input
- */
-export async function isLoggedIn(page: Page): Promise<boolean> {
-  try {
-    await page.goto(PERPLEXITY_URL, { waitUntil: "networkidle", timeout: 60000 });
-    // Wait for page to fully render
-    await page.waitForTimeout(5000);
-    
-    // Check for the main search input (indicates logged in state)
-    // Also check that login button is NOT present
-    const askInput = await page.$("#ask-input");
-    const loginButton = await page.$('button:has-text("Sign up"), button:has-text("Log in")');
-    
-    const isLoggedInState = askInput !== null && loginButton === null;
-    console.log(`[Auth] Login check: askInput=${!!askInput}, loginButton=${!!loginButton}, isLoggedIn=${isLoggedInState}`);
-    
-    return isLoggedInState;
-  } catch (error) {
-    console.warn(`[Auth] Login check failed: ${error}`);
-    return false;
-  }
-}
-
-/**
- * Perform login flow with email verification
+ * Login to Perplexity - handles both already logged in and new login cases
+ * Follows the original perplexport logic
  */
 export async function login(
   page: Page,
@@ -58,44 +35,101 @@ export async function login(
   const { email, sessionPath, debug } = options;
 
   console.log("Navigating to Perplexity...");
-  await page.goto(PERPLEXITY_URL, { waitUntil: "domcontentloaded" });
+  await page.goto(PERPLEXITY_URL, { waitUntil: "networkidle", timeout: 60000 });
+  
+  // Wait for page to render
+  await page.waitForTimeout(3000);
 
   // Try to dismiss cookie banner if present
   try {
     const cookieButton = await page.waitForSelector(
-      "button:has-text('Accept All Cookies')",
+      'button:has-text("Accept All Cookies")',
       { timeout: 3000 }
     );
     if (cookieButton) {
       await cookieButton.click();
       if (debug) console.log("[DEBUG] Dismissed cookie banner");
+      await page.waitForTimeout(1000);
     }
   } catch {
     // Cookie banner not present, continue
   }
 
-  // Wait for email input
-  if (debug) console.log("[DEBUG] Waiting for email input...");
+  // Check login status by looking for both indicators
+  const askInput = await page.$("#ask-input");
+  const loginButton = await page.$('button:has-text("Sign in"), button:has-text("Log in"), input[type="email"]');
   
-  const emailInput = await page.waitForSelector('input[type="email"]', { timeout: 30000 });
-  if (!emailInput) {
-    throw new Error("Could not find email input field");
+  const isLoggedIn = askInput !== null && loginButton === null;
+  
+  if (debug) {
+    console.log(`[Auth] Login check: askInput=${askInput !== null}, loginButton=${loginButton !== null}, isLoggedIn=${isLoggedIn}`);
   }
 
+  if (isLoggedIn) {
+    console.log("✅ Already logged in (browser session valid)");
+    await saveSession(context, sessionPath);
+    return true;
+  }
+
+  // Not logged in - look for email input
+  if (debug) console.log("[DEBUG] Not logged in, looking for email input...");
+
+  // Wait for email input to appear
+  let emailInput;
+  try {
+    emailInput = await page.waitForSelector('input[type="email"]', { timeout: 10000 });
+  } catch {
+    // Email input not found, maybe there's a "Sign in" button we need to click first
+    if (debug) console.log("[DEBUG] Email input not found, looking for sign in button...");
+    
+    try {
+      const signInButton = await page.waitForSelector(
+        'button:has-text("Sign in"), button:has-text("Log in"), a:has-text("Sign in"), a:has-text("Log in")',
+        { timeout: 5000 }
+      );
+      if (signInButton) {
+        await signInButton.click();
+        await page.waitForTimeout(2000);
+        emailInput = await page.waitForSelector('input[type="email"]', { timeout: 10000 });
+      }
+    } catch {
+      console.error("❌ Could not find login form");
+      return false;
+    }
+  }
+
+  if (!emailInput) {
+    console.error("❌ Could not find email input");
+    return false;
+  }
+
+  // Enter email
   await emailInput.fill(email);
   if (debug) console.log(`[DEBUG] Entered email: ${email}`);
 
-  // Click continue with email button
-  const continueButton = await page.waitForSelector("button:has-text('Continue with email')", { timeout: 10000 });
-  if (!continueButton) {
-    throw new Error("Could not find 'Continue with email' button");
+  // Click "Continue with email" button
+  try {
+    const continueButton = await page.waitForSelector(
+      'button:has-text("Continue with email")',
+      { timeout: 10000 }
+    );
+    if (continueButton) {
+      await continueButton.click();
+    }
+  } catch {
+    console.error("❌ Could not find 'Continue with email' button");
+    return false;
   }
-  await continueButton.click();
 
   // Wait for code input to appear
   if (debug) console.log("[DEBUG] Waiting for verification code input...");
-  
-  await page.waitForSelector('input[placeholder="Enter Code"]', { timeout: 30000 });
+
+  try {
+    await page.waitForSelector('input[placeholder="Enter Code"]', { timeout: 30000 });
+  } catch {
+    console.error("❌ Verification code input did not appear");
+    return false;
+  }
 
   console.log("\n========================================");
   console.log("📧 Check your email for the verification code");
@@ -107,10 +141,10 @@ export async function login(
   try {
     await page.waitForSelector("#ask-input", { timeout: LOGIN_TIMEOUT });
     console.log("✅ Successfully logged in!");
-    
+
     // Save session immediately after successful login
     await saveSession(context, sessionPath);
-    
+
     return true;
   } catch {
     console.error("❌ Login timeout - did not complete within time limit");
@@ -119,21 +153,14 @@ export async function login(
 }
 
 /**
- * Ensure we are logged in, either by restoring session or performing login
+ * Ensure we are logged in
+ * This is the main entry point - just calls login which handles everything
  */
 export async function ensureLoggedIn(
   page: Page,
   context: BrowserContext,
   options: AuthOptions,
-  isNewSession: boolean
+  _isNewSession: boolean
 ): Promise<boolean> {
-  // For CDP mode, always check login status first
-  console.log("Checking login status...");
-  if (await isLoggedIn(page)) {
-    console.log("✅ Already logged in (browser session valid)");
-    return true;
-  }
-  
-  console.log("⚠️ Not logged in, starting login flow...");
   return login(page, context, options);
 }

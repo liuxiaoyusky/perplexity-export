@@ -1,15 +1,18 @@
 import { Page } from "playwright";
 import { Conversation, DoneFile } from "./types";
+import { extractSlugFromUrl } from "./utils";
 
 const LIBRARY_URL = "https://www.perplexity.ai/library";
 const SCROLL_DELAY = 2000;
 
 /**
  * Navigate to library and get all conversations
+ * Returns both new conversations and ones that need updates
  */
 export async function getConversations(
   page: Page,
   doneFile: DoneFile,
+  checkUpdates: boolean,
   debug: boolean
 ): Promise<Conversation[]> {
   console.log("Navigating to library...");
@@ -34,11 +37,13 @@ export async function getConversations(
     return [];
   }
 
-  // Scroll to load all conversations (or until we hit already processed ones)
-  await scrollToLoadAll(page, doneFile, debug);
+  // Scroll to load all conversations
+  // If checking updates, we need to scroll through all to find updates
+  // Otherwise, stop at first processed conversation
+  await scrollToLoadAll(page, doneFile, checkUpdates, debug);
 
   // Extract all conversation links
-  const conversations = await page.evaluate(() => {
+  const allConversations = await page.evaluate(() => {
     const links = Array.from(
       document.querySelectorAll('a[href^="/search/"]')
     ) as HTMLAnchorElement[];
@@ -57,42 +62,82 @@ export async function getConversations(
       }));
   });
 
-  // Filter out already processed and reverse (oldest first)
-  const newConversations = conversations
-    .filter((conv: { title: string; url: string }) => !doneFile.processedUrls.includes(conv.url))
-    .reverse();
+  // Categorize conversations
+  const result: Conversation[] = [];
+  
+  for (const conv of allConversations) {
+    const slug = extractSlugFromUrl(conv.url);
+    if (!slug) continue;
+    
+    const existingMeta = doneFile.conversations[slug];
+    
+    if (!existingMeta) {
+      // New conversation
+      result.push({
+        title: conv.title,
+        url: conv.url,
+        isUpdate: false,
+      });
+    } else if (checkUpdates) {
+      // Existing conversation - mark for update check
+      // We'll determine if it actually has updates when we fetch it
+      result.push({
+        title: conv.title,
+        url: conv.url,
+        isUpdate: true,
+        previousEntriesCount: existingMeta.entriesCount,
+      });
+    }
+  }
 
-  console.log(`Found ${newConversations.length} new conversations to process`);
-  return newConversations;
+  // Reverse to process oldest first (for new conversations)
+  // But keep updates in original order (newest first for faster detection)
+  const newConvs = result.filter(c => !c.isUpdate).reverse();
+  const updateConvs = result.filter(c => c.isUpdate);
+  
+  const finalResult = [...newConvs, ...updateConvs];
+  
+  const newCount = newConvs.length;
+  const updateCount = updateConvs.length;
+  console.log(`Found ${newCount} new conversations${checkUpdates ? `, ${updateCount} to check for updates` : ""}`);
+  
+  return finalResult;
 }
 
 /**
  * Scroll the library page to load all conversations
+ * @param checkUpdates If true, scroll through all conversations (for update checking)
  */
 async function scrollToLoadAll(
   page: Page,
   doneFile: DoneFile,
+  checkUpdates: boolean,
   debug: boolean
 ): Promise<void> {
   let previousHeight = 0;
   let currentHeight = await getScrollHeight(page);
   let scrollCount = 0;
 
+  // Get list of known URLs for early stopping
+  const knownUrls = Object.values(doneFile.conversations).map(c => c.url);
+
   while (previousHeight !== currentHeight) {
     scrollCount++;
     if (debug) console.log(`[DEBUG] Scroll #${scrollCount}, height: ${currentHeight}`);
 
-    // Check if we've hit any already processed URLs
-    const foundProcessed = await page.evaluate((processedUrls: string[]) => {
-      const links = Array.from(
-        document.querySelectorAll('a[href^="/search/"]')
-      ) as HTMLAnchorElement[];
-      return links.some((link) => processedUrls.includes(link.href));
-    }, doneFile.processedUrls);
+    // If not checking updates, stop when we hit a known conversation
+    if (!checkUpdates && knownUrls.length > 0) {
+      const foundProcessed = await page.evaluate((urls: string[]) => {
+        const links = Array.from(
+          document.querySelectorAll('a[href^="/search/"]')
+        ) as HTMLAnchorElement[];
+        return links.some((link) => urls.includes(link.href));
+      }, knownUrls);
 
-    if (foundProcessed) {
-      console.log("Found already processed conversation, stopping scroll");
-      break;
+      if (foundProcessed) {
+        console.log("Found already processed conversation, stopping scroll");
+        break;
+      }
     }
 
     // Scroll to bottom

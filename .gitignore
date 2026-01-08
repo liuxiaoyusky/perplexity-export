@@ -3,18 +3,19 @@
 
 # Perplexity Exports
 conversations/
+json_cache/
 
-#browser data
+# Browser data
 browser_data/
 
-#node modules dependencies
+# Node modules
 node_modules/
-#session file for login
+
+# Session file for login
 session.json
 
-#done file for tracking processed URLs
+# Done file for tracking processed URLs
 done.json
 
-
-#dist file for the compiled code
+# Compiled code
 dist/

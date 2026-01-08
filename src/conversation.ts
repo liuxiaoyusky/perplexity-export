@@ -1,5 +1,5 @@
 import { Page, Response } from "playwright";
-import { ConversationResponse } from "./types";
+import { ConversationResponse, Conversation } from "./types";
 
 const API_TIMEOUT = 30_000; // 30 seconds to wait for API response
 
@@ -75,30 +75,46 @@ export async function loadConversation(
 
 /**
  * Process multiple conversations with progress tracking
+ * @param conversations List of conversations (may include isUpdate flag)
+ * @param onProgress Progress callback
+ * @param onComplete Completion callback (receives ThreadData and original Conversation for update info)
  */
 export async function processConversations(
   page: Page,
-  urls: { title: string; url: string }[],
+  conversations: Conversation[],
   onProgress: (current: number, total: number, title: string) => void,
-  onComplete: (data: ThreadData) => Promise<void>,
+  onComplete: (data: ThreadData, originalConv: Conversation) => Promise<void>,
   debug: boolean
 ): Promise<{ success: number; failed: number }> {
   let success = 0;
   let failed = 0;
 
-  for (let i = 0; i < urls.length; i++) {
-    const { title, url } = urls[i];
-    onProgress(i + 1, urls.length, title);
+  for (let i = 0; i < conversations.length; i++) {
+    const conv = conversations[i];
+    onProgress(i + 1, conversations.length, conv.title);
 
     try {
-      const threadData = await loadConversation(page, url, debug);
-      await onComplete(threadData);
+      const threadData = await loadConversation(page, conv.url, debug);
+      
+      // For update checks: skip if no new entries
+      if (conv.isUpdate && conv.previousEntriesCount) {
+        const currentCount = threadData.conversation.entries?.length || 0;
+        if (currentCount <= conv.previousEntriesCount) {
+          if (debug) console.log(`[DEBUG] No new entries for ${conv.title}`);
+          continue;  // Skip, no updates
+        }
+        if (debug) {
+          console.log(`[DEBUG] Found ${currentCount - conv.previousEntriesCount} new entries`);
+        }
+      }
+      
+      await onComplete(threadData, conv);
       success++;
       
       // Small delay between requests to be nice to the server
       await page.waitForTimeout(1500);
     } catch (error) {
-      console.error(`❌ Failed to process: ${title}`);
+      console.error(`❌ Failed to process: ${conv.title}`);
       if (debug) console.error(`[DEBUG] Error: ${error}`);
       failed++;
     }
