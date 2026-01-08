@@ -1,0 +1,17 @@
+# Perplexity Exports
+conversations/
+
+#browser data
+browser_data/
+
+#node modules dependencies
+node_modules/
+#session file for login
+session.json
+
+#done file for tracking processed URLs
+done.json
+
+
+#dist file for the compiled code
+dist/
